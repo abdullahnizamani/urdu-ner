@@ -69,7 +69,7 @@ def main():
         load_best_model_at_end=True, metric_for_best_model="micro_f1",
         fp16=torch.cuda.is_available(), seed=a.seed, report_to="none", logging_steps=50)
 
-    trainer = Trainer(model=model, args=args, train_dataset=ds["train"], eval_dataset=ds["val"],
+    trainer = Trainer(model=model, args=args, eval_dataset=ds["val"],
                       data_collator=DataCollatorForTokenClassification(tok),
                       compute_metrics=compute_metrics)
     trainer.train(resume_from_checkpoint=True if a.resume else None)
