@@ -74,11 +74,22 @@ def main():
                       compute_metrics=compute_metrics)
     trainer.train(resume_from_checkpoint=True if a.resume else None)
 
+    best_ckpt, best_val = trainer.state.best_model_checkpoint, trainer.state.best_metric
+    print(f"best checkpoint: {best_ckpt} (val micro-F1 when saved: {best_val:.4f})")
+    # reload through the normal from_pretrained path (the Trainer's own reload
+    # reported missing/unexpected LayerNorm keys for mBERT)
+    model = AutoModelForTokenClassification.from_pretrained(best_ckpt)
+    trainer = Trainer(model=model, args=args,
+                      data_collator=DataCollatorForTokenClassification(tok),
+                      compute_metrics=compute_metrics)
+
     for split in ("val", "test"):
         out = trainer.predict(ds[split])
         gold, pred = word_tags(out.predictions, out.label_ids)
         assert gold == [r["ner_tags"] for r in recs[split]], "gold mismatch: alignment bug"
         m = score(gold, pred)
+        if split == "val":
+            print(f"val micro-F1 after reload: {m['micro_f1']:.4f} (best during training: {best_val:.4f})")
         m["config"] = vars(a)
         save_run(f"{name}_{split}", gold, pred, m)
         print(f"\n{split.upper()} micro-F1={m['micro_f1']:.4f} macro-F1={m['macro_f1']:.4f}")
