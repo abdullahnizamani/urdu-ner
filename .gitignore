@@ -1,0 +1,6 @@
+.venv/
+data/
+results/
+__pycache__/
+checkpoints/
+.hf_cache/
