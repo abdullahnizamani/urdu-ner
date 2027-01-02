@@ -64,22 +64,27 @@ def main():
     args = TrainingArguments(
         output_dir=str(Path(a.ckpt_dir) / name),
         per_device_train_batch_size=a.bs, per_device_eval_batch_size=32,
-        learning_rate=a.lr, num_train_epochs=a.epochs, weight_decay=0.01, warmup_steps=int(0.1 * total_steps),
+        learning_rate=a.lr, num_train_epochs=a.epochs, weight_decay=0.01,
+        warmup_steps=int(0.1 * total_steps),
         eval_strategy="epoch", save_strategy="epoch", save_total_limit=1,
         load_best_model_at_end=True, metric_for_best_model="micro_f1",
         fp16=torch.cuda.is_available(), seed=a.seed, report_to="none", logging_steps=50)
 
-    trainer = Trainer(model=model, args=args, eval_dataset=ds["val"],
+    # Trainer 1: trains (needs train + eval datasets)
+    trainer = Trainer(model=model, args=args,
+                      train_dataset=ds["train"], eval_dataset=ds["val"],
                       data_collator=DataCollatorForTokenClassification(tok),
                       compute_metrics=compute_metrics)
     trainer.train(resume_from_checkpoint=True if a.resume else None)
 
     best_ckpt, best_val = trainer.state.best_model_checkpoint, trainer.state.best_metric
     print(f"best checkpoint: {best_ckpt} (val micro-F1 when saved: {best_val:.4f})")
-    # reload through the normal from_pretrained path (the Trainer's own reload
-    # reported missing/unexpected LayerNorm keys for mBERT)
+
+    # Reload the best checkpoint through the normal from_pretrained path (the Trainer's
+    # own reload reported missing/unexpected LayerNorm keys for mBERT).
     model = AutoModelForTokenClassification.from_pretrained(best_ckpt)
-    trainer = Trainer(model=model, args=args,
+    # Trainer 2: predict only (eval_dataset needed because args.eval_strategy is "epoch")
+    trainer = Trainer(model=model, args=args, eval_dataset=ds["val"],
                       data_collator=DataCollatorForTokenClassification(tok),
                       compute_metrics=compute_metrics)
 
@@ -88,11 +93,13 @@ def main():
         gold, pred = word_tags(out.predictions, out.label_ids)
         assert gold == [r["ner_tags"] for r in recs[split]], "gold mismatch: alignment bug"
         m = score(gold, pred)
-        if split == "val":
-            print(f"val micro-F1 after reload: {m['micro_f1']:.4f} (best during training: {best_val:.4f})")
         m["config"] = vars(a)
+        m["best_ckpt"] = best_ckpt
+        m["best_val_during_training"] = best_val
         save_run(f"{name}_{split}", gold, pred, m)
         print(f"\n{split.upper()} micro-F1={m['micro_f1']:.4f} macro-F1={m['macro_f1']:.4f}")
+        if split == "val":
+            print(f"  (best during training: {best_val:.4f})")
         for k, v in m["per_class"].items():
             print(f"  {k}: P={v['precision']:.3f} R={v['recall']:.3f} F1={v['f1-score']:.3f}")
 
